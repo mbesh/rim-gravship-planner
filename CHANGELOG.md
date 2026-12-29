@@ -1,5 +1,11 @@
 # Release notes
 
+## 1.3.0 — 2026-12-29
+
+- Import one or more Gravship Planner JSON files into the saved-design library, preserving layouts, mod settings, and ship systems assumptions. Imported designs receive new IDs.
+- Export individual saved ships or the entire library to portable JSON files.
+- Report invalid import files and storage failures in the saved-design dialog. Validate import, export, duplicate copies, loading, and responsive controls across ten Chromium viewport sizes.
+
 ## 1.2.2 — 2026-11-26
 
 - Fix the draw-mode and erase-target typography mismatch by giving both dropdowns one shared 16px style. Shorten the selected Filled rectangle label to Filled rect. at narrow widths while retaining its full name above the grid and in the tooltip.

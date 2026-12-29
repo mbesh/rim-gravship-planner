@@ -62,10 +62,66 @@ try{
     else assert.equal(await browser.evaluate("getComputedStyle(document.getElementById('shapes')).display"),'grid','desktop build mode keeps shape buttons');
     await browser.click('#pan-mode');assert.equal(await browser.evaluate("getComputedStyle(document.querySelector('.draw-options')).display"),'none','Pan hides drawing options');
     assert.equal(await browser.evaluate('document.documentElement.scrollWidth>innerWidth'),false,current+' must not overflow horizontally');
+    await browser.evaluate("localStorage.removeItem('gravship-designs-v1');window.dispatchEvent(new StorageEvent('storage',{key:'gravship-designs-v1'}))");
+    await browser.click('#load');
+    assert.equal(await browser.evaluate("document.getElementById('export-designs').disabled"),true,'empty library disables export all');
+    const emptyLibrary=await snapshot(['#import-designs','#export-designs']);
+    sameStyles(emptyLibrary,typography,current+' empty library actions');
+    for(const control of emptyLibrary)inViewport(control,w,h);
+    await capture(current+'-library-empty',emptyLibrary);
+    const design={id:'original',name:'Test gravship',updated:1,state:{engine:{x:0,y:0},extenders:[],floor:['0,0'],hull:[],components:[]}};
+    await browser.evaluate(`(async()=>{
+      const input=document.getElementById('import-files'),transfer=new DataTransfer();
+      transfer.items.add(new File([JSON.stringify({format:'gravship-planner',version:1,designs:[${JSON.stringify(design)}]})],'ship.json',{type:'application/json'}));
+      input.files=transfer.files;await input.onchange({target:input});
+    })()`);
+    await browser.settle();
+    const libraryControls=await snapshot(['#import-designs','#export-designs','.saved-row button:nth-of-type(1)','.saved-row button:nth-of-type(2)','.saved-row button:nth-of-type(3)']);
+    sameStyles(libraryControls,typography,current+' library button typography');
+    for(const control of libraryControls){
+      inViewport(control,w,h);
+      if(w<=1100)assert.ok(control.rect.height>=44,'library controls have a 44px touch target');
+    }
+    assert.equal(await browser.evaluate("document.getElementById('export-designs').disabled"),false,'populated library enables export all');
+    await capture(current+'-library',libraryControls);
+    const exported=await browser.evaluate(`(async()=>{
+      const create=URL.createObjectURL,click=HTMLAnchorElement.prototype.click,files=[];
+      URL.createObjectURL=blob=>{files.push(blob);return create.call(URL,blob);};
+      HTMLAnchorElement.prototype.click=function(){};
+      try{document.querySelector('.saved-row button:nth-of-type(2)').click();document.getElementById('export-designs').click();
+      return await Promise.all(files.map(async file=>JSON.parse(await file.text())));}
+      finally{URL.createObjectURL=create;HTMLAnchorElement.prototype.click=click;}
+    })()`);
+    assert.equal(exported.length,2);
+    for(const file of exported){
+      assert.equal(file.format,'gravship-planner');assert.equal(file.version,1);
+      assert.equal(file.designs.length,1);assert.equal(file.designs[0].name,design.name);
+      assert.notEqual(file.designs[0].id,design.id);assert.deepEqual(file.designs[0].state,design.state);
+    }
+    await browser.evaluate(`(async()=>{
+      const input=document.getElementById('import-files'),transfer=new DataTransfer();
+      transfer.items.add(new File(['invalid JSON'],'bad.json'));
+      input.files=transfer.files;await input.onchange({target:input});
+    })()`);
+    assert.match(await browser.evaluate("document.getElementById('library-status').textContent"),/Could not import/);
+    assert.equal(await browser.evaluate("JSON.parse(localStorage.getItem('gravship-designs-v1')).length"),1);
+    await browser.evaluate(`(async()=>{
+      const input=document.getElementById('import-files'),transfer=new DataTransfer();
+      for(const data of ${JSON.stringify(exported)})transfer.items.add(new File([JSON.stringify(data)],'ship.json'));
+      input.files=transfer.files;await input.onchange({target:input});
+    })()`);
+    const copies=await browser.evaluate("JSON.parse(localStorage.getItem('gravship-designs-v1'))");
+    assert.equal(copies.length,3,'multiple file import adds copies');
+    assert.equal(new Set(copies.map(item=>item.id)).size,3,'copy IDs are distinct');
+    assert.ok(copies.every(item=>item.name===design.name),'copy names are preserved');
+    await browser.evaluate("document.querySelector('.saved-row button').click()");
+    await browser.settle();
+    assert.equal(await browser.evaluate("document.getElementById('name').value"),design.name,'imported ship can be loaded');
+    assert.equal(await browser.evaluate("document.getElementById('library').open"),false);
     console.log(`UI passed: ${current}`);
   }
   assert.deepEqual(browser.errors,[],'uncaught browser exceptions');
-  await writeFile(resolve(artifacts,'result.json'),JSON.stringify({passed:true,version:APP_VERSION,viewports,checks:['release version','peer typography','peer appearance','mobile text size','control geometry','selected-label fit','mode visibility'],errors:browser.errors},null,2));
+  await writeFile(resolve(artifacts,'result.json'),JSON.stringify({passed:true,version:APP_VERSION,viewports,checks:['release version','peer typography','peer appearance','mobile text size','control geometry','selected-label fit','mode visibility','saved ship import and export','library controls'],errors:browser.errors},null,2));
   console.log(`UI validation passed at ${viewports.length} viewport sizes. Artifacts: ${artifacts}`);
 }catch(error){
   try{await browser.screenshot(resolve(artifacts,current+'-failure.png'));await writeFile(resolve(artifacts,'failure.json'),JSON.stringify({viewport:current,message:error.message,errors:browser.errors},null,2));}catch{}
