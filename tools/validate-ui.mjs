@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {mkdir,writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
+import {gunzipSync} from 'node:zlib';
 import {browserSession,projectRoot} from './browser-session.mjs';
 import {APP_VERSION} from '../version.js';
 
@@ -30,6 +31,23 @@ async function capture(name,controls){
   await browser.screenshot(resolve(artifacts,name+'.png'));
 }
 function inViewport(control,w,h){const r=control.rect;assert.ok(control.visible,`${current}: ${control.selector} must be visible`);assert.ok(r.x>=-.5&&r.y>=-.5&&r.right<=w+.5&&r.bottom<=h+.5,`${current}: ${control.selector} is outside the viewport: ${JSON.stringify(r)}`);}
+async function captureDownloads(selectors){
+  return browser.evaluate(`(async()=>{
+    const create=URL.createObjectURL,click=HTMLAnchorElement.prototype.click,files=new Map(),downloads=[];
+    URL.createObjectURL=blob=>{const url=create.call(URL,blob);files.set(url,blob);return url;};
+    HTMLAnchorElement.prototype.click=function(){downloads.push({name:this.download,file:files.get(this.href)});};
+    try{
+      for(const selector of ${JSON.stringify(selectors)})await document.querySelector(selector).onclick();
+      return await Promise.all(downloads.map(async ({name,file})=>({name,type:file.type,bytes:Array.from(new Uint8Array(await file.arrayBuffer()))})));
+    }finally{URL.createObjectURL=create;HTMLAnchorElement.prototype.click=click;}
+  })()`);
+}
+function parseGzip(download){
+  assert.match(download.name,/\.json\.gz$/);
+  assert.equal(download.type,'application/gzip');
+  assert.deepEqual(download.bytes.slice(0,2),[0x1f,0x8b]);
+  return JSON.parse(gunzipSync(Buffer.from(download.bytes)).toString('utf8'));
+}
 try{
   for(const [w,h] of viewports){
     current=`${w}x${h}`;await browser.open(w,h);
@@ -65,7 +83,8 @@ try{
     await browser.evaluate("localStorage.removeItem('gravship-designs-v1');window.dispatchEvent(new StorageEvent('storage',{key:'gravship-designs-v1'}))");
     await browser.click('#load');
     assert.equal(await browser.evaluate("document.getElementById('export-designs').disabled"),true,'empty library disables export all');
-    const emptyLibrary=await snapshot(['#import-designs','#export-designs']);
+    assert.equal(await browser.evaluate("document.getElementById('compress-exports').checked"),true,'gzip is the default export format');
+    const emptyLibrary=await snapshot(['#import-designs','#export-designs','.export-format']);
     sameStyles(emptyLibrary,typography,current+' empty library actions');
     for(const control of emptyLibrary)inViewport(control,w,h);
     await capture(current+'-library-empty',emptyLibrary);
@@ -76,7 +95,7 @@ try{
       input.files=transfer.files;await input.onchange({target:input});
     })()`);
     await browser.settle();
-    const libraryControls=await snapshot(['#import-designs','#export-designs','.saved-row button:nth-of-type(1)','.saved-row button:nth-of-type(2)','.saved-row button:nth-of-type(3)']);
+    const libraryControls=await snapshot(['#import-designs','#export-designs','.export-format','.saved-row button:nth-of-type(1)','.saved-row button:nth-of-type(2)','.saved-row button:nth-of-type(3)']);
     sameStyles(libraryControls,typography,current+' library button typography');
     for(const control of libraryControls){
       inViewport(control,w,h);
@@ -84,20 +103,29 @@ try{
     }
     assert.equal(await browser.evaluate("document.getElementById('export-designs').disabled"),false,'populated library enables export all');
     await capture(current+'-library',libraryControls);
-    const exported=await browser.evaluate(`(async()=>{
-      const create=URL.createObjectURL,click=HTMLAnchorElement.prototype.click,files=[];
-      URL.createObjectURL=blob=>{files.push(blob);return create.call(URL,blob);};
-      HTMLAnchorElement.prototype.click=function(){};
-      try{document.querySelector('.saved-row button:nth-of-type(2)').click();document.getElementById('export-designs').click();
-      return await Promise.all(files.map(async file=>JSON.parse(await file.text())));}
-      finally{URL.createObjectURL=create;HTMLAnchorElement.prototype.click=click;}
-    })()`);
+    const gzipDownloads=await captureDownloads(['.saved-row button:nth-of-type(2)','#export-designs']);
+    assert.equal(gzipDownloads.length,2);
+    assert.equal(gzipDownloads[0].name,'gravship-Test-gravship.json.gz');
+    assert.equal(gzipDownloads[1].name,'gravship-library.json.gz');
+    const exported=gzipDownloads.map(parseGzip);
     assert.equal(exported.length,2);
     for(const file of exported){
       assert.equal(file.format,'gravship-planner');assert.equal(file.version,1);
       assert.equal(file.designs.length,1);assert.equal(file.designs[0].name,design.name);
       assert.notEqual(file.designs[0].id,design.id);assert.deepEqual(file.designs[0].state,design.state);
     }
+    await browser.click('.export-format');
+    assert.equal(await browser.evaluate("document.getElementById('compress-exports').checked"),false,'plain JSON can be selected');
+    const plainControls=await snapshot(['#import-designs','#export-designs','.export-format']);
+    sameStyles(plainControls,typography,current+' plain export option');
+    for(const control of plainControls)inViewport(control,w,h);
+    await capture(current+'-library-plain',plainControls);
+    const [plainDownload]=await captureDownloads(['#export-designs']);
+    assert.equal(plainDownload.name,'gravship-library.json');
+    assert.equal(plainDownload.type,'application/json');
+    assert.deepEqual(JSON.parse(Buffer.from(plainDownload.bytes).toString('utf8')),exported[1]);
+    await browser.click('.export-format');
+    assert.equal(await browser.evaluate("document.getElementById('compress-exports').checked"),true);
     await browser.evaluate(`(async()=>{
       const input=document.getElementById('import-files'),transfer=new DataTransfer();
       transfer.items.add(new File(['invalid JSON'],'bad.json'));
@@ -107,13 +135,22 @@ try{
     assert.equal(await browser.evaluate("JSON.parse(localStorage.getItem('gravship-designs-v1')).length"),1);
     await browser.evaluate(`(async()=>{
       const input=document.getElementById('import-files'),transfer=new DataTransfer();
-      for(const data of ${JSON.stringify(exported)})transfer.items.add(new File([JSON.stringify(data)],'ship.json'));
+      for(const data of ${JSON.stringify([gzipDownloads[0],plainDownload])})transfer.items.add(new File([Uint8Array.from(data.bytes)],data.name,{type:data.type}));
       input.files=transfer.files;await input.onchange({target:input});
     })()`);
     const copies=await browser.evaluate("JSON.parse(localStorage.getItem('gravship-designs-v1'))");
     assert.equal(copies.length,3,'multiple file import adds copies');
     assert.equal(new Set(copies.map(item=>item.id)).size,3,'copy IDs are distinct');
     assert.ok(copies.every(item=>item.name===design.name),'copy names are preserved');
+    assert.ok(copies.every(item=>JSON.stringify(item.state)===JSON.stringify(design.state)),'mixed-format imports preserve layout');
+    await browser.evaluate(`(async()=>{
+      const input=document.getElementById('import-files'),transfer=new DataTransfer();
+      transfer.items.add(new File([JSON.stringify(${JSON.stringify(exported[0])})],'valid.json'));
+      transfer.items.add(new File([Uint8Array.from([0x1f,0x8b,0x08])],'corrupt.json.gz'));
+      input.files=transfer.files;await input.onchange({target:input});
+    })()`);
+    assert.match(await browser.evaluate("document.getElementById('library-status').textContent"),/Could not import/);
+    assert.equal(await browser.evaluate("JSON.parse(localStorage.getItem('gravship-designs-v1')).length"),3,'corrupt gzip aborts the whole import batch');
     await browser.evaluate("document.querySelector('.saved-row button').click()");
     await browser.settle();
     assert.equal(await browser.evaluate("document.getElementById('name').value"),design.name,'imported ship can be loaded');
@@ -154,19 +191,14 @@ try{
     const savedPhase=await browser.evaluate("JSON.parse(localStorage.getItem('gravship-designs-v1')).find(item=>item.phases?.length===2)");
     assert.equal(savedPhase.activePhase,0);
     await browser.click('#load');
-    const phaseExport=await browser.evaluate(`(async()=>{
-      const create=URL.createObjectURL,click=HTMLAnchorElement.prototype.click;
-      let file;
-      URL.createObjectURL=blob=>{file=blob;return create.call(URL,blob);};
-      HTMLAnchorElement.prototype.click=function(){};
-      try{document.getElementById('export-designs').click();return JSON.parse(await file.text());}
-      finally{URL.createObjectURL=create;HTMLAnchorElement.prototype.click=click;}
-    })()`);
+    const [phaseDownload]=await captureDownloads(['#export-designs']);
+    const phaseExport=parseGzip(phaseDownload);
     assert.deepEqual(phaseExport.designs.find(item=>item.phases?.length===2),savedPhase);
     await browser.evaluate(`(async()=>{
       const input=document.getElementById('import-files'),transfer=new DataTransfer();
       const data={format:'gravship-planner',version:1,designs:[${JSON.stringify(savedPhase)}]};
-      transfer.items.add(new File([JSON.stringify(data)],'phased-ship.json'));
+      const compressed=await new Response(new Blob([JSON.stringify(data)]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer();
+      transfer.items.add(new File([compressed],'phased-ship.json.gz',{type:'application/gzip'}));
       input.files=transfer.files;await input.onchange({target:input});
     })()`);
     const reimported=await browser.evaluate("JSON.parse(localStorage.getItem('gravship-designs-v1')).filter(item=>item.phases?.length===2)");
@@ -178,7 +210,7 @@ try{
     console.log(`UI passed: ${current}`);
   }
   assert.deepEqual(browser.errors,[],'uncaught browser exceptions');
-  await writeFile(resolve(artifacts,'result.json'),JSON.stringify({passed:true,version:APP_VERSION,viewports,checks:['release version','peer typography','peer appearance','mobile text size','control geometry','selected-label fit','mode visibility','saved ship import and export','library controls','construction phase controls and persistence'],errors:browser.errors},null,2));
+  await writeFile(resolve(artifacts,'result.json'),JSON.stringify({passed:true,version:APP_VERSION,viewports,checks:['release version','peer typography','peer appearance','mobile text size','control geometry','selected-label fit','mode visibility','saved ship import and export','library controls','construction phase controls and persistence','gzip and plain JSON export/import'],errors:browser.errors},null,2));
   console.log(`UI validation passed at ${viewports.length} viewport sizes. Artifacts: ${artifacts}`);
 }catch(error){
   try{await browser.screenshot(resolve(artifacts,current+'-failure.png'));await writeFile(resolve(artifacts,'failure.json'),JSON.stringify({viewport:current,message:error.message,errors:browser.errors},null,2));}catch{}

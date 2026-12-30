@@ -1,5 +1,12 @@
 # Release notes
 
+## 1.5.0 — 2026-12-30
+
+- Export individual saved ships and full libraries as compact, gzip-compressed JSON (.json.gz) by default. Clear Compress exports to download plain JSON (.json).
+- Import both formats, including mixed batches of files and multi-phase designs. Detect gzip by its file signature and report invalid or corrupt exports without adding partial batches.
+- Use the browser's native compression and decompression APIs. Gzip reduced the measured sample export from 36,571 bytes to about 2,881 bytes (92.1%).
+- Validate with 159 unit tests and the ten-size Chromium UI suite, including compressed and plain export round trips, filenames, mixed imports, corrupt gzip handling, and responsive controls. Physical iPhone Chrome and Safari verification remains pending.
+
 ## 1.4.0 — 2026-12-30
 
 - Plan ship construction in independent phases. Add a phase by copying the selected layout, and switch between phases to edit them independently.
