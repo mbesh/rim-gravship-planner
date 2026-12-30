@@ -1,5 +1,12 @@
 # Release notes
 
+## 1.4.0 — 2026-12-30
+
+- Plan ship construction in independent phases. Add a phase by copying the selected layout, and switch between phases to edit them independently.
+- Preserve independent undo and redo histories while editing. Each phase retains its own layout, components, mod settings, and systems assumptions.
+- Save and restore all phases together, including unsaved drafts, and preserve phases during JSON import and export. Existing saved ships open with one phase.
+- Validate with 159 unit tests and the ten-size Chromium UI suite, including phase controls, extender placement, independent edits, persistence, and JSON round trips. Physical iPhone Chrome and Safari verification remains pending.
+
 ## 1.3.0 — 2026-12-29
 
 - Import one or more Gravship Planner JSON files into the saved-design library, preserving layouts, mod settings, and ship systems assumptions. Imported designs receive new IDs.

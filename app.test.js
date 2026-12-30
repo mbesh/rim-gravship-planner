@@ -728,3 +728,50 @@ test('touch replacement selects the new component and fixed components can immed
   ids.get('rotate').onclick();flush();assert.equal(saved().components[0].rotation,1);
   choose('heater');tap(4,8,8);assert.equal(ids.get('selection-name').textContent,'Heater');assert.equal(ids.get('rotation-controls').hidden,true);ids.get('remove-selected').onclick();flush();assert.equal(saved().components.length,1);assert.equal(saved().components[0].type,'autodoor');
 });
+
+
+test('phases copy the selected layout, retain independent edits and histories, and survive saving and loading',()=>{
+  const {ids,nodes,storage,flush}=createEditor();
+  const click=(x,y,button=0)=>{
+    const canvas=ids.get('canvas');
+    const e={clientX:450+x*22+11,clientY:300+y*22+11,button,pointerId:1,preventDefault(){}};
+    canvas.onpointerdown(e);canvas.onpointerup(e);flush();
+  };
+  const choose=layer=>{nodes.find(n=>n.dataset.layer===layer).onclick();flush();};
+  const phase=index=>{ids.get('phase-picker').onchange({target:{value:String(index)}});flush();};
+  const save=()=>{ids.get('save').onclick();flush();return JSON.parse(storage.get('gravship-designs-v1'))[0];};
+  click(0,0);
+  choose('floor');click(4,4);
+  const first=save().state;
+  assert.equal(ids.get('phase-picker').children.length,1);
+  ids.get('add-phase').onclick();flush();
+  let ship=save();
+  assert.equal(ship.activePhase,1);
+  assert.deepEqual(ship.phases,[first,first]);
+  assert.equal(ids.get('undo').disabled,true,'a new phase starts with its own history');
+  choose('extender');click(6,0);
+  choose('floor');click(4,4,2);click(5,4);
+  ship=save();
+  assert.deepEqual(ship.phases[0],first);
+  assert.ok(!ship.phases[1].floor.includes('4,4'));
+  assert.ok(ship.phases[1].floor.includes('5,4'));
+  assert.deepEqual(ship.phases[0].extenders,[]);
+  assert.deepEqual(ship.phases[1].extenders,[{x:6,y:0}]);
+  const second=ship.phases[1];
+  phase(0);assert.deepEqual(save().state,first);
+  ids.get('undo').onclick();flush();assert.ok(!save().state.floor.includes('4,4'));
+  ids.get('redo').onclick();flush();assert.deepEqual(save().state,first);
+  phase(1);assert.deepEqual(save().state,second);
+  ids.get('undo').onclick();flush();assert.ok(!save().state.floor.includes('5,4'));
+  ids.get('redo').onclick();flush();assert.deepEqual(save().state,second);
+  phase(0);ids.get('add-phase').onclick();flush();
+  ship=save();
+  assert.deepEqual(ship.phases,[first,first,second]);
+  assert.equal(ship.activePhase,1);
+  ids.get('new').onclick();ids.get('accept-confirm').onclick();flush();
+  assert.equal(ids.get('phase-picker').children.length,1);
+  ids.get('load').onclick();ids.get('design-list').children[0].children[1].onclick();flush();
+  assert.equal(ids.get('phase-picker').children.length,3);
+  assert.equal(ids.get('phase-picker').value,'1');
+  phase(2);assert.deepEqual(save().state,second);
+});

@@ -118,10 +118,67 @@ try{
     await browser.settle();
     assert.equal(await browser.evaluate("document.getElementById('name').value"),design.name,'imported ship can be loaded');
     assert.equal(await browser.evaluate("document.getElementById('library').open"),false);
+    await browser.evaluate("new Promise(resolve=>setTimeout(resolve,3600))");
+    const initialPhase=await snapshot(['#phase-picker','#add-phase']);
+    sameStyles(initialPhase,typography,current+' phase controls');
+    for(const control of initialPhase){
+      inViewport(control,w,h);
+      if(w<=1100)assert.ok(control.rect.height>=44,'phase controls have a 44px touch target');
+    }
+    assert.equal(await browser.evaluate("document.getElementById('phase-picker').options.length"),1,'legacy design has one phase');
+    await capture(current+'-phase-initial',initialPhase);
+    await browser.click('#add-phase');
+    assert.equal(await browser.evaluate("document.getElementById('phase-picker').value"),'1');
+    assert.equal(await browser.evaluate("document.getElementById('phase-picker').options.length"),2);
+    const phases=await snapshot(['#phase-picker','#add-phase']);
+    sameStyles(phases,typography,current+' multiple phase controls');
+    for(const control of phases)inViewport(control,w,h);
+    assert.ok(phases[0].textWidth<=phases[0].textRoom+.5,'selected phase label fits');
+    await capture(current+'-phases',phases);
+    await browser.evaluate("new Promise(resolve=>setTimeout(resolve,300))");
+    const draft=await browser.evaluate("JSON.parse(localStorage.getItem('gravship-draft-v1'))");
+    assert.equal(draft.activePhase,1);
+    assert.equal(draft.dirty,true);
+    assert.deepEqual(draft.phases,[design.state,design.state]);
+    await browser.open(w,h);
+    assert.equal(await browser.evaluate("document.getElementById('phase-picker').value"),'1','active draft phase restores after refresh');
+    assert.equal(await browser.evaluate("document.getElementById('phase-picker').options.length"),2,'all draft phases restore');
+    await browser.click('#save');
+    const phased=await browser.evaluate("JSON.parse(localStorage.getItem('gravship-designs-v1')).find(item=>item.phases?.length===2)");
+    assert.deepEqual(phased.phases,[design.state,design.state]);
+    assert.equal(phased.activePhase,1);
+    await browser.evaluate("(()=>{const picker=document.getElementById('phase-picker');picker.value='0';picker.dispatchEvent(new Event('change'));})()");
+    await browser.settle();
+    assert.equal(await browser.evaluate("document.getElementById('phase-picker').value"),'0');
+    await browser.click('#save');
+    const savedPhase=await browser.evaluate("JSON.parse(localStorage.getItem('gravship-designs-v1')).find(item=>item.phases?.length===2)");
+    assert.equal(savedPhase.activePhase,0);
+    await browser.click('#load');
+    const phaseExport=await browser.evaluate(`(async()=>{
+      const create=URL.createObjectURL,click=HTMLAnchorElement.prototype.click;
+      let file;
+      URL.createObjectURL=blob=>{file=blob;return create.call(URL,blob);};
+      HTMLAnchorElement.prototype.click=function(){};
+      try{document.getElementById('export-designs').click();return JSON.parse(await file.text());}
+      finally{URL.createObjectURL=create;HTMLAnchorElement.prototype.click=click;}
+    })()`);
+    assert.deepEqual(phaseExport.designs.find(item=>item.phases?.length===2),savedPhase);
+    await browser.evaluate(`(async()=>{
+      const input=document.getElementById('import-files'),transfer=new DataTransfer();
+      const data={format:'gravship-planner',version:1,designs:[${JSON.stringify(savedPhase)}]};
+      transfer.items.add(new File([JSON.stringify(data)],'phased-ship.json'));
+      input.files=transfer.files;await input.onchange({target:input});
+    })()`);
+    const reimported=await browser.evaluate("JSON.parse(localStorage.getItem('gravship-designs-v1')).filter(item=>item.phases?.length===2)");
+    assert.equal(reimported.length,2);
+    assert.deepEqual(reimported[1].phases,savedPhase.phases);
+    assert.notEqual(reimported[1].id,savedPhase.id);
+    await browser.evaluate("document.getElementById('library').close()");
+    await browser.evaluate("localStorage.removeItem('gravship-draft-v1')");
     console.log(`UI passed: ${current}`);
   }
   assert.deepEqual(browser.errors,[],'uncaught browser exceptions');
-  await writeFile(resolve(artifacts,'result.json'),JSON.stringify({passed:true,version:APP_VERSION,viewports,checks:['release version','peer typography','peer appearance','mobile text size','control geometry','selected-label fit','mode visibility','saved ship import and export','library controls'],errors:browser.errors},null,2));
+  await writeFile(resolve(artifacts,'result.json'),JSON.stringify({passed:true,version:APP_VERSION,viewports,checks:['release version','peer typography','peer appearance','mobile text size','control geometry','selected-label fit','mode visibility','saved ship import and export','library controls','construction phase controls and persistence'],errors:browser.errors},null,2));
   console.log(`UI validation passed at ${viewports.length} viewport sizes. Artifacts: ${artifacts}`);
 }catch(error){
   try{await browser.screenshot(resolve(artifacts,current+'-failure.png'));await writeFile(resolve(artifacts,'failure.json'),JSON.stringify({viewport:current,message:error.message,errors:browser.errors},null,2));}catch{}
