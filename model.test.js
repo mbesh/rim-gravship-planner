@@ -2,7 +2,7 @@ import {COMPONENTS} from './components.js';
 import {checkPlacement,previewMove,moveItem,itemCells} from './model.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {blank,apply,validate,capacity,inField,shapeCells,footprint,sanitize,inEngineField,inExtenderField,fieldCells} from './model.js';
+import {blank,apply,validate,capacity,inField,shapeCells,footprint,sanitize,inEngineField,inExtenderField,fieldCells,comparePhases} from './model.js';
 const engine=()=>apply(blank(),'engine',['0,0']).state;
 test('one engine and nine manually placed support tiles',()=>{let s=engine();assert.equal(capacity(s),500);assert.equal(apply(s,'engine',['5,5']).rejected,1);assert.equal(validate(s).missing.length,9);s=apply(s,'floor',footprint(s.engine,3)).state;assert.equal(validate(s).missing.length,0);assert.equal(validate(s).disconnected.length,0);});
 test('cardinal connectivity highlights isolated and diagonal floors',()=>{let s=apply(engine(),'floor',['0,0','1,0','2,0','3,1','6,6']).state;assert.deepEqual(validate(s).disconnected,['3,1','6,6']);s=apply(s,'floor',['3,0']).state;assert.deepEqual(validate(s).disconnected,['6,6']);s=apply(s,'floor',['2,0'],true).state;assert.ok(validate(s).disconnected.includes('3,0'));});
@@ -177,4 +177,44 @@ test('moving away from supporting floor is allowed and warns without altering th
   let s=apply(engine(),'heater',['5,5']).state;s=apply(s,'floor',['5,5']).state;
   const item={kind:'component',index:0},preview=previewMove(s,item,{x:6,y:5});assert.equal(preview.rejected,0);assert.equal(preview.missingSupport,true);
   const moved=moveItem(s,item,{x:6,y:5});assert.equal(moved.rejected,0);assert.deepEqual(moved.state.floor,s.floor);assert.ok(validate(moved.state).unsupportedTiles.includes('6,5'));
+});
+
+
+test('phase comparison matches exact placements, infers moves and rotations, and compares painted layers by tile',()=>{
+  const before={...blank(),engine:{x:0,y:0},extenders:[{x:7,y:0}],floor:['0,0','1,0'],hull:['3,0'],scaffold:['4,0'],
+    components:[
+      {type:'heater',x:2,y:4,rotation:0},{type:'heater',x:5,y:4,rotation:0},{type:'heater',x:9,y:4,rotation:0},
+      {type:'small-thruster',x:1,y:5,rotation:0},{type:'bed',x:4,y:6,rotation:0},
+      {type:'VGE_AstrofuelPipe',x:1,y:1,rotation:0}
+    ]};
+  const after={...blank(),engine:{x:1,y:0},extenders:[{x:8,y:0}],floor:['0,0','2,0'],hull:['4,0'],scaffold:['5,0'],
+    components:[
+      {type:'heater',x:5,y:4,rotation:0},{type:'heater',x:10,y:4,rotation:0},
+      {type:'small-thruster',x:1,y:5,rotation:1},{type:'solar-generator',x:8,y:8,rotation:0},
+      {type:'VGE_AstrofuelPipe',x:2,y:1,rotation:0}
+    ]};
+  const original=structuredClone([before,after]),comparison=comparePhases(before,after);
+  assert.deepEqual([before,after],original,'comparison does not mutate either phase');
+  assert.equal(comparison.unchanged.length,2);
+  assert.equal(comparison.added.length,5);
+  assert.equal(comparison.removed.length,6);
+  assert.equal(comparison.moved.length,4);
+  const move=comparison.moved.find(change=>change.from.type.startsWith('component:heater:'));
+  assert.deepEqual([move.from.x,move.to.x],[9,10],'nearest unmatched heater is inferred to have moved');
+  assert.ok(comparison.removed.some(item=>item.name==='Heater'&&item.x===2));
+  assert.ok(comparison.added.some(item=>item.kind==='floor'&&item.x===2));
+  assert.ok(comparison.removed.some(item=>item.type.includes('AstrofuelPipe')));
+  const rotation=comparison.moved.find(change=>change.from.type.includes('small-thruster'));
+  assert.equal(rotation.rotated,true);assert.equal(rotation.from.x,rotation.to.x);assert.equal(rotation.from.height,2);assert.equal(rotation.to.width,2);
+  const engineMove=comparison.moved.find(change=>change.from.kind==='engine');
+  assert.equal(engineMove.from.width,3);assert.equal(engineMove.from.left,-1);assert.equal(engineMove.to.left,0);
+  const reversed=comparePhases(after,before);
+  assert.equal(reversed.added.length,comparison.removed.length);
+  assert.equal(reversed.removed.length,comparison.added.length);
+  assert.equal(reversed.moved.length,comparison.moved.length);
+  const identical=comparePhases(before,structuredClone(before));
+  assert.equal(identical.added.length+identical.removed.length+identical.moved.length,0);
+  const engineChange=comparePhases(before,{...before,mods:{chapter1:true},engineType:'VGE_GravjumperEngine'});
+  assert.equal(engineChange.added.filter(item=>item.kind==='engine').length,1);
+  assert.equal(engineChange.removed.filter(item=>item.kind==='engine').length,1);
 });

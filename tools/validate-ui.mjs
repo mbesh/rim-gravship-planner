@@ -172,6 +172,10 @@ try{
       if(w<=1100)assert.ok(control.rect.height>=44,'phase manager touch target');
     }
     assert.equal(await browser.evaluate("Array.from(document.querySelectorAll('.phase-row button')).every(button=>button.disabled)"),true,'single phase cannot be moved or deleted');
+    assert.equal(await browser.evaluate("document.getElementById('compare-phases').disabled"),true,'comparison requires two phases');
+    const [compareButton]=await snapshot(['#compare-phases']);
+    inViewport(compareButton,w,h);
+    sameStyles([singleRow[1],compareButton],typography,current+' compare action typography');
     await capture(current+'-phase-manager-single',singleRow);
     await browser.click('#close-phases');
     await browser.click('#add-phase');
@@ -269,12 +273,67 @@ try{
     assert.deepEqual(reimported[1].phases,savedPhase.phases);
     assert.deepEqual(reimported[1].phaseNames,savedPhase.phaseNames);
     assert.notEqual(reimported[1].id,savedPhase.id);
-    await browser.evaluate("document.getElementById('library').close()");
+    const firstTransition={engine:{x:0,y:0},extenders:[],floor:['-1,-1','0,-1','1,-1','-1,0','0,0','1,0','-1,1','0,1','1,1','2,0','3,0','3,1'],hull:['2,0'],components:[{type:'heater',x:3,y:0,rotation:0},{type:'bed',x:4,y:3,rotation:0}]};
+    const secondTransition={...firstTransition,floor:firstTransition.floor.filter(tile=>tile!=='3,1').concat(['4,0','4,1']),hull:['4,0'],extenders:[{x:5,y:0}],components:[{type:'heater',x:4,y:0,rotation:0},{type:'bed',x:4,y:3,rotation:1}]};
+    const transition={id:'transition',name:'Transition test',updated:Date.now()+1000,state:firstTransition,phases:[firstTransition,secondTransition],activePhase:0,phaseNames:['Launch','Refit']};
+    await browser.evaluate(`(async()=>{
+      const input=document.getElementById('import-files'),transfer=new DataTransfer();
+      transfer.items.add(new File([JSON.stringify({format:'gravship-planner',version:1,designs:[${JSON.stringify(transition)}]})],'transition.json'));
+      input.files=transfer.files;await input.onchange({target:input});
+    })()`);
+    await browser.evaluate("Array.from(document.querySelectorAll('.saved-row')).find(row=>row.querySelector('strong').textContent==='Transition test').querySelector('button').click()");
+    await browser.settle();
+    assert.equal(await browser.evaluate("document.getElementById('name').value"),transition.name);
+    const beforeCompare=await browser.evaluate("localStorage.getItem('gravship-designs-v1')");
+    await browser.click('#manage-phases');
+    assert.equal(await browser.evaluate("document.getElementById('compare-phases').disabled"),false);
+    await browser.click('#compare-phases');
+    assert.equal(await browser.evaluate("document.getElementById('compare-dialog').open"),true);
+    const selects=await snapshot(['#compare-from','#compare-to']);
+    sameStyles(selects,dropdownAppearance,current+' compare selectors');
+    for(const control of selects){
+      inViewport(control,w,h);assert.ok(control.rect.height>=44);
+      assert.ok(control.textWidth<=control.textRoom+.5,'compare phase label fits');
+    }
+    assert.deepEqual(selects.map(control=>control.text),['Launch','Refit']);
+    assert.deepEqual(await browser.evaluate("['compare-add-count','compare-remove-count','compare-move-count'].map(id=>Number(document.getElementById(id).textContent))"),[4,2,2]);
+    assert.equal(await browser.evaluate("document.querySelectorAll('#compare-grid [data-move-arrow]').length"),1);
+    assert.ok(await browser.evaluate("document.querySelectorAll('#compare-grid [data-axis]').length")>0,'comparison grid shows coordinate ticks');
+    assert.equal(await browser.evaluate("document.querySelectorAll('#compare-grid [data-change=added]').length"),4);
+    assert.equal(await browser.evaluate("document.querySelectorAll('#compare-grid [data-change=removed]').length"),2);
+    assert.match(await browser.evaluate("document.getElementById('compare-report').textContent"),/Heater/);
+    assert.match(await browser.evaluate("document.getElementById('compare-report').textContent"),/\(3, 0\) → \(4, 0\)/);
+    await capture(current+'-compare',selects);
+    await browser.evaluate("document.querySelector('.compare-map-toolbar').scrollIntoView({block:'start'})");
+    await browser.settle();
+    const zoomControls=await snapshot(['#compare-zoom-out','#compare-fit','#compare-zoom-in']);
+    sameStyles(zoomControls,typography,current+' comparison zoom buttons');
+    for(const control of zoomControls){
+      inViewport(control,w,h);
+      if(w<=1100)assert.ok(control.rect.height>=44);
+    }
+    await capture(current+'-compare-map',zoomControls);
+    await browser.click('#compare-zoom-in');
+    assert.equal(await browser.evaluate("document.getElementById('compare-grid').style.width"),'200%');
+    await browser.click('#compare-fit');
+    assert.equal(await browser.evaluate("document.getElementById('compare-grid').style.width"),'100%');
+    await browser.evaluate(`(()=>{
+      const from=document.getElementById('compare-from'),to=document.getElementById('compare-to');
+      from.value='1';to.value='0';to.dispatchEvent(new Event('change'));
+    })()`);
+    assert.deepEqual(await browser.evaluate("['compare-add-count','compare-remove-count','compare-move-count'].map(id=>Number(document.getElementById(id).textContent))"),[2,4,2]);
+    await browser.evaluate("(()=>{const to=document.getElementById('compare-to');to.value='1';to.dispatchEvent(new Event('change'));})()");
+    assert.deepEqual(await browser.evaluate("['compare-add-count','compare-remove-count','compare-move-count'].map(id=>Number(document.getElementById(id).textContent))"),[0,0,0]);
+    await browser.evaluate("document.getElementById('close-compare').scrollIntoView({block:'nearest'})");
+    await browser.click('#close-compare');
+    assert.equal(await browser.evaluate("document.getElementById('phase-picker').value"),'0','comparison preserves active phase');
+    assert.equal(await browser.evaluate("document.getElementById('save-state').textContent"),'Saved in this browser');
+    assert.equal(await browser.evaluate("localStorage.getItem('gravship-designs-v1')"),beforeCompare,'comparison is read-only');
     await browser.evaluate("localStorage.removeItem('gravship-draft-v1')");
     console.log(`UI passed: ${current}`);
   }
   assert.deepEqual(browser.errors,[],'uncaught browser exceptions');
-  await writeFile(resolve(artifacts,'result.json'),JSON.stringify({passed:true,version:APP_VERSION,viewports,checks:['release version','peer typography','peer appearance','mobile text size','control geometry','selected-label fit','mode visibility','saved ship import and export','library controls','construction phase controls and persistence','gzip and plain JSON export/import','phase rename, reorder and deletion'],errors:browser.errors},null,2));
+  await writeFile(resolve(artifacts,'result.json'),JSON.stringify({passed:true,version:APP_VERSION,viewports,checks:['release version','peer typography','peer appearance','mobile text size','control geometry','selected-label fit','mode visibility','saved ship import and export','library controls','construction phase controls and persistence','gzip and plain JSON export/import','phase rename, reorder and deletion','phase comparison map, checklist and controls'],errors:browser.errors},null,2));
   console.log(`UI validation passed at ${viewports.length} viewport sizes. Artifacts: ${artifacts}`);
 }catch(error){
   try{await browser.screenshot(resolve(artifacts,current+'-failure.png'));await writeFile(resolve(artifacts,'failure.json'),JSON.stringify({viewport:current,message:error.message,errors:browser.errors},null,2));}catch{}

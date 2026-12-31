@@ -1,5 +1,12 @@
 # Release notes
 
+## 1.7.0 — 2026-12-31
+
+- Compare any two construction phases from the Manage dialog, defaulting to the next transition in the phase order.
+- Show added, removed, moved or rotated structures on a zoomable, coordinate-labeled map. Provide a transition checklist grouped by structure type, with positions and rotation changes.
+- Preserve exact matches and infer suggested relocations from nearby unmatched structures of the same type. Painted tiles and networks are compared by placement. Comparisons leave saved layouts and editing history intact.
+- Validate with 161 unit tests and the ten-size Chromium UI suite, including reverse comparisons, identical phases, map controls, and read-only behavior. Physical iPhone Chrome and Safari verification remains pending.
+
 ## 1.6.0 — 2026-12-30
 
 - Manage individual construction phases using the Manage dialog. Rename a phase, move it up or down, or delete it after confirmation while keeping at least one phase.
