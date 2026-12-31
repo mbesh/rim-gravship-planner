@@ -156,7 +156,7 @@ try{
     assert.equal(await browser.evaluate("document.getElementById('name').value"),design.name,'imported ship can be loaded');
     assert.equal(await browser.evaluate("document.getElementById('library').open"),false);
     await browser.evaluate("new Promise(resolve=>setTimeout(resolve,3600))");
-    const initialPhase=await snapshot(['#phase-picker','#add-phase']);
+    const initialPhase=await snapshot(['#phase-picker','#add-phase','#manage-phases']);
     sameStyles(initialPhase,typography,current+' phase controls');
     for(const control of initialPhase){
       inViewport(control,w,h);
@@ -164,26 +164,89 @@ try{
     }
     assert.equal(await browser.evaluate("document.getElementById('phase-picker').options.length"),1,'legacy design has one phase');
     await capture(current+'-phase-initial',initialPhase);
+    await browser.click('#manage-phases');
+    const singleRow=await snapshot(['.phase-row input','.phase-row button:nth-of-type(1)','.phase-row button:nth-of-type(2)','.phase-row button:nth-of-type(3)']);
+    sameStyles(singleRow.slice(1),typography,current+' phase management buttons');
+    for(const control of singleRow){
+      inViewport(control,w,h);
+      if(w<=1100)assert.ok(control.rect.height>=44,'phase manager touch target');
+    }
+    assert.equal(await browser.evaluate("Array.from(document.querySelectorAll('.phase-row button')).every(button=>button.disabled)"),true,'single phase cannot be moved or deleted');
+    await capture(current+'-phase-manager-single',singleRow);
+    await browser.click('#close-phases');
     await browser.click('#add-phase');
     assert.equal(await browser.evaluate("document.getElementById('phase-picker').value"),'1');
     assert.equal(await browser.evaluate("document.getElementById('phase-picker').options.length"),2);
-    const phases=await snapshot(['#phase-picker','#add-phase']);
+    const phases=await snapshot(['#phase-picker','#add-phase','#manage-phases']);
     sameStyles(phases,typography,current+' multiple phase controls');
     for(const control of phases)inViewport(control,w,h);
     assert.ok(phases[0].textWidth<=phases[0].textRoom+.5,'selected phase label fits');
     await capture(current+'-phases',phases);
+    await browser.click('#manage-phases');
+    await browser.evaluate(`(()=>{
+      const inputs=document.querySelectorAll('.phase-row input');
+      ['Launch','Refit'].forEach((name,index)=>{inputs[index].value=name;inputs[index].dispatchEvent(new Event('input'));});
+    })()`);
+    const manager=await snapshot(['.phase-row:nth-child(1) input','.phase-row:nth-child(1) button:nth-of-type(1)','.phase-row:nth-child(1) button:nth-of-type(2)','.phase-row:nth-child(1) button:nth-of-type(3)','.phase-row:nth-child(2) input','.phase-row:nth-child(2) button:nth-of-type(1)','.phase-row:nth-child(2) button:nth-of-type(2)','.phase-row:nth-child(2) button:nth-of-type(3)']);
+    sameStyles(manager.filter(c=>c.selector.includes('button')),typography,current+' phase manager peer controls');
+    for(const control of manager){
+      inViewport(control,w,h);
+      if(w<=1100)assert.ok(control.rect.height>=44,'phase manager touch target');
+    }
+    assert.equal(await browser.evaluate("document.querySelector('.phase-row:nth-child(1) button:nth-of-type(1)').disabled"),true);
+    assert.equal(await browser.evaluate("document.querySelector('.phase-row:nth-child(2) button:nth-of-type(2)').disabled"),true);
+    assert.equal(await browser.evaluate("document.querySelector('.phase-row:nth-child(2)').getAttribute('aria-current')"),'true');
+    await capture(current+'-phase-manager',manager);
+    await browser.click('.phase-row:nth-child(2) button:nth-of-type(1)');
+    assert.equal(await browser.evaluate("document.getElementById('phase-picker').value"),'0','active phase follows reorder');
+    assert.deepEqual(await browser.evaluate("Array.from(document.querySelectorAll('.phase-row input'),input=>input.value)"),['Refit','Launch']);
+    await browser.click('.phase-row:nth-child(1) button:nth-of-type(2)');
+    assert.equal(await browser.evaluate("document.getElementById('phase-picker').value"),'1');
+    await browser.click('.phase-row:nth-child(2) button:nth-of-type(3)');
+    assert.equal(await browser.evaluate("document.getElementById('confirm-dialog').open"),true);
+    await browser.click('#cancel-confirm');
+    assert.equal(await browser.evaluate("document.querySelectorAll('.phase-row').length"),2);
+    await browser.click('#close-phases');
+    await browser.click('#add-phase');
+    await browser.click('#manage-phases');
+    await browser.evaluate("document.querySelector('.phase-row:last-child button:nth-of-type(3)').scrollIntoView({block:'nearest'})");
+    await browser.click('.phase-row:last-child button:nth-of-type(3)');
+    await browser.click('#accept-confirm');
+    assert.equal(await browser.evaluate("document.querySelectorAll('.phase-row').length"),2,'confirmed deletion removes the selected phase');
+    assert.equal(await browser.evaluate("document.getElementById('phase-picker').value"),'1','deleting last active phase selects previous phase');
+    await browser.evaluate("document.getElementById('close-phases').scrollIntoView({block:'nearest'})");
+    await browser.click('#close-phases');
+    await browser.click('#manage-phases');
+    const longName='Extended voyage after installing new field extenders';
+    await browser.evaluate(`(()=>{const input=document.querySelector('.phase-row:nth-child(2) input');input.value=${JSON.stringify(longName)};input.dispatchEvent(new Event('input'));})()`);
+    await browser.click('#close-phases');
+    assert.equal(await browser.evaluate("document.getElementById('phase-picker').title"),longName,'full phase name remains accessible');
+    assert.equal(await browser.evaluate("getComputedStyle(document.getElementById('phase-picker')).textOverflow"),'ellipsis');
+    const [longPhase]=await snapshot(['#phase-picker']);
+    inViewport(longPhase,w,h);
+    await capture(current+'-phase-long-name', [longPhase]);
+    await browser.click('#manage-phases');
+    await browser.evaluate("(()=>{const input=document.querySelector('.phase-row:nth-child(2) input');input.value='Refit';input.dispatchEvent(new Event('input'));})()");
+    await browser.click('#close-phases');
+    const namedPhases=await snapshot(['#phase-picker','#add-phase','#manage-phases']);
+    assert.equal(namedPhases[0].text,'Refit');
+    assert.ok(namedPhases[0].textWidth<=namedPhases[0].textRoom+.5,'named phase fits the picker');
+    await capture(current+'-phase-renamed',namedPhases);
     await browser.evaluate("new Promise(resolve=>setTimeout(resolve,300))");
     const draft=await browser.evaluate("JSON.parse(localStorage.getItem('gravship-draft-v1'))");
     assert.equal(draft.activePhase,1);
     assert.equal(draft.dirty,true);
     assert.deepEqual(draft.phases,[design.state,design.state]);
+    assert.deepEqual(draft.phaseNames,['Launch','Refit']);
     await browser.open(w,h);
     assert.equal(await browser.evaluate("document.getElementById('phase-picker').value"),'1','active draft phase restores after refresh');
     assert.equal(await browser.evaluate("document.getElementById('phase-picker').options.length"),2,'all draft phases restore');
+    assert.deepEqual(await browser.evaluate("Array.from(document.getElementById('phase-picker').options,option=>option.textContent)"),['Launch','Refit']);
     await browser.click('#save');
     const phased=await browser.evaluate("JSON.parse(localStorage.getItem('gravship-designs-v1')).find(item=>item.phases?.length===2)");
     assert.deepEqual(phased.phases,[design.state,design.state]);
     assert.equal(phased.activePhase,1);
+    assert.deepEqual(phased.phaseNames,['Launch','Refit']);
     await browser.evaluate("(()=>{const picker=document.getElementById('phase-picker');picker.value='0';picker.dispatchEvent(new Event('change'));})()");
     await browser.settle();
     assert.equal(await browser.evaluate("document.getElementById('phase-picker').value"),'0');
@@ -204,13 +267,14 @@ try{
     const reimported=await browser.evaluate("JSON.parse(localStorage.getItem('gravship-designs-v1')).filter(item=>item.phases?.length===2)");
     assert.equal(reimported.length,2);
     assert.deepEqual(reimported[1].phases,savedPhase.phases);
+    assert.deepEqual(reimported[1].phaseNames,savedPhase.phaseNames);
     assert.notEqual(reimported[1].id,savedPhase.id);
     await browser.evaluate("document.getElementById('library').close()");
     await browser.evaluate("localStorage.removeItem('gravship-draft-v1')");
     console.log(`UI passed: ${current}`);
   }
   assert.deepEqual(browser.errors,[],'uncaught browser exceptions');
-  await writeFile(resolve(artifacts,'result.json'),JSON.stringify({passed:true,version:APP_VERSION,viewports,checks:['release version','peer typography','peer appearance','mobile text size','control geometry','selected-label fit','mode visibility','saved ship import and export','library controls','construction phase controls and persistence','gzip and plain JSON export/import'],errors:browser.errors},null,2));
+  await writeFile(resolve(artifacts,'result.json'),JSON.stringify({passed:true,version:APP_VERSION,viewports,checks:['release version','peer typography','peer appearance','mobile text size','control geometry','selected-label fit','mode visibility','saved ship import and export','library controls','construction phase controls and persistence','gzip and plain JSON export/import','phase rename, reorder and deletion'],errors:browser.errors},null,2));
   console.log(`UI validation passed at ${viewports.length} viewport sizes. Artifacts: ${artifacts}`);
 }catch(error){
   try{await browser.screenshot(resolve(artifacts,current+'-failure.png'));await writeFile(resolve(artifacts,'failure.json'),JSON.stringify({viewport:current,message:error.message,errors:browser.errors},null,2));}catch{}

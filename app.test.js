@@ -775,3 +775,59 @@ test('phases copy the selected layout, retain independent edits and histories, a
   assert.equal(ids.get('phase-picker').value,'1');
   phase(2);assert.deepEqual(save().state,second);
 });
+
+
+test('phase manager preserves names, layout identity and history through reorder, delete and load',()=>{
+  const {ids,nodes,storage,flush}=createEditor(),canvas=ids.get('canvas');
+  const choose=type=>{nodes.find(n=>n.dataset.layer===type).onclick();flush();};
+  const click=(x,y)=>{
+    const e={clientX:450+x*22+11,clientY:300+y*22+11,button:0,pointerId:1,preventDefault(){}};
+    canvas.onpointerdown(e);canvas.onpointerup(e);flush();
+  };
+  const save=()=>{ids.get('save').onclick();flush();return JSON.parse(storage.get('gravship-designs-v1'))[0];};
+  const row=index=>ids.get('phase-list').children[index].children;
+  const rename=(index,name)=>{row(index)[0].value=name;row(index)[0].oninput();flush();};
+  const manage=()=>{ids.get('manage-phases').onclick();flush();};
+  const close=()=>{ids.get('close-phases').onclick();flush();};
+  const select=index=>{ids.get('phase-picker').onchange({target:{value:String(index)}});flush();};
+  const accept=()=>{ids.get('accept-confirm').onclick();flush();};
+
+  click(0,0);choose('floor');click(4,4);const first=save().state;
+  manage();assert.equal(row(0)[3].disabled,true);rename(0,'  Launch  ');close();
+  assert.deepEqual(save().phaseNames,['Launch'],'a single renamed phase is saved');
+  ids.get('add-phase').onclick();flush();choose('extender');click(6,0);const second=save().state;
+  ids.get('add-phase').onclick();flush();choose('floor');click(8,0);const third=save().state;
+
+  manage();
+  rename(1,'Expansion');rename(2,'Refit');
+  assert.equal(row(0)[1].disabled,true);assert.equal(row(2)[2].disabled,true);
+  row(2)[1].onclick();flush();
+  close();
+  let ship=save();
+  assert.deepEqual(ship.phaseNames,['Launch','Refit','Expansion']);
+  assert.deepEqual(ship.phases,[first,third,second]);
+  assert.equal(ship.activePhase,1);assert.deepEqual(ship.state,third);
+  ids.get('undo').onclick();flush();assert.deepEqual(save().state,second,'reordered phase keeps its own undo history');
+  ids.get('redo').onclick();flush();assert.deepEqual(save().state,third);
+
+  manage();
+  row(0)[3].onclick();ids.get('cancel-confirm').onclick();flush();
+  assert.equal(ids.get('phase-list').children.length,3);
+  row(0)[3].onclick();accept();close();
+  ship=save();
+  assert.deepEqual(ship.phaseNames,['Refit','Expansion']);
+  assert.equal(ship.activePhase,0);assert.deepEqual(ship.state,third,'deleting an earlier phase keeps the active layout');
+  manage();row(0)[3].onclick();accept();close();
+  ship=save();
+  assert.deepEqual(ship.phaseNames,['Expansion']);
+  assert.equal(ship.phases,undefined);assert.deepEqual(ship.state,second,'deleting the active phase selects the next remaining layout');
+  manage();assert.equal(row(0)[3].disabled,true);assert.equal(row(0)[1].disabled,true);assert.equal(row(0)[2].disabled,true);close();
+
+  ids.get('new').onclick();accept();
+  ids.get('load').onclick();ids.get('design-list').children[0].children[1].onclick();flush();
+  assert.equal(ids.get('phase-picker').children[0].textContent,'Expansion');
+  assert.deepEqual(save().state,second);
+  manage();rename(0,'');close();
+  assert.equal(ids.get('phase-picker').children[0].textContent,'Phase 1');
+  assert.equal(save().phaseNames,undefined);
+});

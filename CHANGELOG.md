@@ -1,5 +1,11 @@
 # Release notes
 
+## 1.6.0 — 2026-12-30
+
+- Manage individual construction phases using the Manage dialog. Rename a phase, move it up or down, or delete it after confirmation while keeping at least one phase.
+- Preserve the layout, selected phase, and independent edit history when reordering. Save phase names and order across drafts, saved ships, and both JSON export formats.
+- Validate with 160 unit tests and the ten-size Chromium UI suite, including phase management, long names, phase deletion, persistence, and import/export. Physical iPhone Chrome and Safari verification remains pending.
+
 ## 1.5.0 — 2026-12-30
 
 - Export individual saved ships and full libraries as compact, gzip-compressed JSON (.json.gz) by default. Clear Compress exports to download plain JSON (.json).
